@@ -20,10 +20,8 @@
     "auth:createAdmin": "vp run --filter @jiansheng/admin auth:createAdmin",
     "prepare": "vp config"
   },
-  "dependencies": {
-    "taze": "^21.3.0"
-  },
   "devDependencies": {
+    "taze": "^21.3.0",
     "vite": "catalog:",
     "vite-plus": "catalog:"
   },
@@ -33,13 +31,13 @@
   "devEngines": {
     "packageManager": {
       "name": "bun",
-      "version": "1.4.0",
+      "version": "1.5.0",
       "onFail": "download"
     }
   },
-  "packageManager": "bun@1.4.0",
+  "packageManager": "bun@1.5.0",
   "catalog": {
-    "vite": "npm:@voidzero-dev/vite-plus-core@0.3.0",
-    "vite-plus": "0.3.0"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
+    "vite-plus": "1.11.1"
   }
 }

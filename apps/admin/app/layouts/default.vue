@@ -6,7 +6,7 @@
           <AdminUserMenu />
         </template>
 
-        <UNavigationMenu :items="items[0]" orientation="vertical" tooltip popover />
+        <UNavigationMenu :items="items" orientation="vertical" tooltip popover />
         <template #footer />
       </UDashboardSidebar>
       <slot />
@@ -19,64 +19,18 @@ import type { NavigationMenuItem } from '@nuxt/ui';
 
 const open = ref(false);
 
-const items: NavigationMenuItem[][] = [
-  [
-    {
-      label: '主页',
-      icon: 'i-lucide-house',
-      to: '/',
-      onSelect: () => {
-        open.value = false;
-      },
-    },
-    {
-      label: '作品管理',
-      icon: 'i-lucide-image',
-      to: '/works',
-      onSelect: () => {
-        open.value = false;
-      },
-    },
-    {
-      label: '商品管理',
-      icon: 'i-lucide-shopping-bag',
-      to: '/products',
-      onSelect: () => {
-        open.value = false;
-      },
-    },
-    {
-      label: '订单管理',
-      icon: 'i-lucide-receipt',
-      to: '/orders',
-      onSelect: () => {
-        open.value = false;
-      },
-    },
-    {
-      label: '艺术活动',
-      icon: 'i-lucide-palette',
-      to: '/art-activities',
-      onSelect: () => {
-        open.value = false;
-      },
-    },
-    {
-      label: '联系表格',
-      icon: 'i-lucide-mail',
-      to: '/contact',
-      onSelect: () => {
-        open.value = false;
-      },
-    },
-    {
-      label: '网页内容',
-      icon: 'lucide:square-pen',
-      to: '/page-content',
-      onSelect: () => {
-        open.value = false;
-      },
-    },
-  ],
-];
+const items: NavigationMenuItem[] = [
+  { label: '主页', icon: 'i-lucide-house', to: '/' },
+  { label: '作品管理', icon: 'i-lucide-image', to: '/works' },
+  { label: '商品管理', icon: 'i-lucide-shopping-bag', to: '/products' },
+  { label: '订单管理', icon: 'i-lucide-receipt', to: '/orders' },
+  { label: '艺术活动', icon: 'i-lucide-palette', to: '/art-activities' },
+  { label: '联系表格', icon: 'i-lucide-mail', to: '/contact' },
+  { label: '网页内容', icon: 'i-lucide-square-pen', to: '/page-content' },
+].map((item) => ({
+  ...item,
+  onSelect: () => {
+    open.value = false;
+  },
+}));
 </script>

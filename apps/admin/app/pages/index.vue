@@ -7,27 +7,15 @@
     <template #body>
       <!-- Stats row -->
       <UPageGrid class="lg:grid-cols-4 gap-4 sm:gap-6 lg:gap-px">
-        <UPageCard
-          v-for="(stat, index) in stats"
-          :key="index"
+        <AdminStatCard
+          v-for="stat in stats"
+          :key="stat.label"
           :icon="stat.icon"
           :title="stat.label"
           :to="stat.to"
-          variant="subtle"
-          :ui="{
-            container: 'gap-y-1.5',
-            wrapper: 'items-start',
-            leading: 'p-2.5 rounded-full bg-primary/10 ring ring-inset ring-primary/25 flex-col',
-            title: 'font-normal text-muted text-xs uppercase',
-          }"
-          class="lg:rounded-none first:rounded-l-lg last:rounded-r-lg hover:z-1"
         >
-          <div class="flex items-center gap-2">
-            <span class="text-2xl font-semibold text-highlighted">
-              {{ stat.value ?? '–' }}
-            </span>
-          </div>
-        </UPageCard>
+          {{ stat.value ?? '–' }}
+        </AdminStatCard>
       </UPageGrid>
 
       <!-- Recent contacts table -->
@@ -61,9 +49,7 @@
           </template>
 
           <template #date-cell="{ row }">
-            <span class="text-muted">{{
-              row.original.createdAt ? formatDate(row.original.createdAt) : ''
-            }}</span>
+            <span class="text-muted">{{ formatDateTime(row.original.createdAt) }}</span>
           </template>
         </UTable>
 
@@ -77,6 +63,8 @@
 import type { TableColumn } from '@nuxt/ui';
 import { useQuery } from '@tanstack/vue-query';
 import { h, resolveComponent } from 'vue';
+
+import type { RouterOutput } from '~/types/orpc';
 
 const { $orpc } = useNuxtApp();
 
@@ -112,17 +100,9 @@ const stats = computed(() => [
   },
 ]);
 
-interface ContactForm {
-  id: number;
-  firstName: string;
-  lastName: string;
-  email: string;
-  subject: string;
-  unread: boolean;
-  createdAt: Date | null;
-}
+type ContactForm = RouterOutput['contactForm']['list'][number];
 
-const recentContacts = computed(() => (contactForms.value?.slice(0, 5) ?? []) as ContactForm[]);
+const recentContacts = computed(() => contactForms.value?.slice(0, 5));
 
 const contactColumns: TableColumn<ContactForm>[] = [
   {
@@ -166,14 +146,4 @@ const contactColumns: TableColumn<ContactForm>[] = [
     id: 'date',
   },
 ];
-
-function formatDate(date: Date | string) {
-  const d = typeof date === 'string' ? new Date(date) : date;
-  return d.toLocaleDateString('zh-CN', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
 </script>

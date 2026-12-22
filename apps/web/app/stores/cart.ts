@@ -1,3 +1,4 @@
+import { DEFAULT_CURRENCY } from '@jiansheng/shared/constants';
 import { defineStore } from 'pinia';
 
 import type { RouterOutput } from '~/types/orpc';
@@ -22,7 +23,7 @@ export const useCartStore = defineStore(
       items.value.reduce((sum, item) => sum + item.unitAmount * item.quantity, 0),
     );
 
-    const currency = computed(() => items.value[0]?.currency ?? 'cad');
+    const currency = computed(() => items.value[0]?.currency ?? DEFAULT_CURRENCY);
 
     function addItem(product: RouterOutput['product']['list'][number], quantity = 1) {
       const existing = items.value.find((item) => item.productId === product.id);
@@ -34,7 +35,7 @@ export const useCartStore = defineStore(
           productId: product.id,
           name: product.name,
           unitAmount: product.unitAmount ?? 0,
-          currency: product.currency ?? 'cad',
+          currency: product.currency ?? DEFAULT_CURRENCY,
           imageUrl: product.images[0]?.url,
           quantity,
         });

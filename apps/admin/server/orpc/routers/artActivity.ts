@@ -2,174 +2,114 @@ import { db } from '@jiansheng/shared/db';
 import { s3 } from '@jiansheng/shared/s3';
 import { artActivities, artActivityImages } from '@jiansheng/shared/schema';
 import { ORPCError } from '@orpc/server';
-import { desc, eq } from 'drizzle-orm';
-import { nanoid } from 'nanoid';
+import { desc, eq, inArray } from 'drizzle-orm';
 import z from 'zod';
 
+import { firstRow } from '../../utils/firstRow';
+import { createImageUpload, withImageUrls } from '../../utils/images';
 import { triggerVercelBuild } from '../../utils/vercelBuild';
 import { protectedProcedure } from '../orpc';
+import { createImageInput, idInput, idSchema, optionalLongText, requiredText } from '../schemas';
+
+const artActivityInput = z.object({
+  title: requiredText,
+  description: optionalLongText,
+  markdown: z.string().nullish(),
+  date: z.date().nullish(),
+  /** Uploaded images to attach. Images already attached are kept. */
+  imageIds: z.array(idSchema).default([]),
+});
 
 export const artActivityRouter = {
   list: protectedProcedure.handler(async () => {
-    const res = await db.query.artActivities.findMany({
+    const activities = await db.query.artActivities.findMany({
       orderBy: [desc(artActivities.date), desc(artActivities.id)],
       with: {
         images: true,
       },
     });
 
-    return res.map((activity) => ({
-      ...activity,
-      images: activity.images.map((image) => ({
-        ...image,
-        url: s3.getFileUrl(image.s3FileId),
-      })),
-    }));
+    return activities.map((activity) => ({ ...activity, images: withImageUrls(activity.images) }));
   }),
 
-  create: protectedProcedure
-    .input(
-      z.object({
-        title: z.string().min(1),
-        description: z.string().optional(),
-        markdown: z.string().optional(),
-        date: z.date().optional(),
-        imageIds: z.array(z.number()),
-      }),
-    )
-    .handler(async ({ input }) => {
-      return await db.transaction(async (tx) => {
-        const id = (
-          await tx
-            .insert(artActivities)
-            .values({
-              title: input.title,
-              description: input.description,
-              date: input.date,
-            })
-            .returning()
-        )[0]?.id;
+  create: protectedProcedure.input(artActivityInput).handler(async ({ input }) => {
+    const { imageIds, ...values } = input;
 
-        for (const fileId of input.imageIds) {
-          await tx
-            .update(artActivityImages)
-            .set({
-              activityId: id,
-            })
-            .where(eq(artActivityImages.id, fileId));
-        }
+    const activity = await db.transaction(async (tx) => {
+      const created = firstRow(
+        await tx.insert(artActivities).values(values).returning({ id: artActivities.id }),
+      );
+      await tx
+        .update(artActivityImages)
+        .set({ activityId: created.id })
+        .where(inArray(artActivityImages.id, imageIds));
 
-        await triggerVercelBuild();
+      return created;
+    });
 
-        return { id };
-      });
-    }),
+    await triggerVercelBuild();
+
+    return activity;
+  }),
 
   update: protectedProcedure
-    .input(
-      z.object({
-        id: z.number().int().positive(),
-        title: z.string().min(1),
-        description: z.string().optional(),
-        markdown: z.string().optional(),
-        date: z.date().optional(),
-        imageIds: z.array(z.number()).optional(),
-      }),
-    )
+    .input(artActivityInput.extend(idInput.shape))
     .handler(async ({ input }) => {
+      const { id, imageIds, ...values } = input;
+
       await db.transaction(async (tx) => {
+        await tx.update(artActivities).set(values).where(eq(artActivities.id, id));
         await tx
-          .update(artActivities)
-          .set({
-            title: input.title,
-            description: input.description,
-            markdown: input.markdown,
-            date: input.date,
-          })
-          .where(eq(artActivities.id, input.id));
-
-        if (input.imageIds) {
-          for (const fileId of input.imageIds) {
-            await tx
-              .update(artActivityImages)
-              .set({
-                activityId: input.id,
-              })
-              .where(eq(artActivityImages.id, fileId));
-          }
-        }
-
-        await triggerVercelBuild();
+          .update(artActivityImages)
+          .set({ activityId: id })
+          .where(inArray(artActivityImages.id, imageIds));
       });
+
+      await triggerVercelBuild();
     }),
 
-  delete: protectedProcedure
-    .input(
-      z.object({
-        id: z.number().int().positive(),
-      }),
-    )
-    .handler(async ({ input }) => {
-      await db.transaction(async (tx) => {
-        const activity = await tx.query.artActivities.findFirst({
-          where: eq(artActivities.id, input.id),
-          with: {
-            images: true,
-          },
-        });
+  delete: protectedProcedure.input(idInput).handler(async ({ input }) => {
+    const activity = await db.query.artActivities.findFirst({
+      where: eq(artActivities.id, input.id),
+      with: {
+        images: true,
+      },
+    });
 
-        if (!activity) {
-          throw new ORPCError('NOT_FOUND', { message: '活动未找到' });
-        }
+    if (!activity) {
+      throw new ORPCError('NOT_FOUND', { message: '活动未找到' });
+    }
 
-        await Promise.all(activity.images.map((image) => s3.deleteFile(image.s3FileId)));
+    await db.delete(artActivities).where(eq(artActivities.id, input.id));
+    await s3.deleteFiles(activity.images.map((image) => image.s3FileId));
 
-        await tx.delete(artActivities).where(eq(artActivities.id, input.id));
+    await triggerVercelBuild();
+  }),
 
-        await triggerVercelBuild();
-      });
-    }),
+  createImage: protectedProcedure.input(createImageInput).handler(async ({ input }) => {
+    const { s3FileId, uploadUrl } = await createImageUpload();
+    const image = firstRow(
+      await db
+        .insert(artActivityImages)
+        .values({ s3FileId, fileName: input.fileName })
+        .returning({ id: artActivityImages.id }),
+    );
 
-  createImage: protectedProcedure
-    .input(
-      z.object({
-        fileName: z.string().optional(),
-      }),
-    )
-    .handler(async ({ input }) => {
-      const s3FileId = nanoid(20);
+    return { id: image.id, url: uploadUrl };
+  }),
 
-      const id = (
-        await db
-          .insert(artActivityImages)
-          .values({
-            s3FileId,
-            fileName: input.fileName || null,
-          })
-          .returning()
-      )[0]?.id;
+  deleteImage: protectedProcedure.input(idInput).handler(async ({ input }) => {
+    const [image] = await db
+      .delete(artActivityImages)
+      .where(eq(artActivityImages.id, input.id))
+      .returning();
 
-      const url = await s3.getUploadPresignedUrl(s3FileId);
-      if (!url) throw new ORPCError('INTERNAL_SERVER_ERROR', { message: '无法获取文件上传URL' });
-      return { id, url };
-    }),
+    if (!image) {
+      throw new ORPCError('NOT_FOUND', { message: '图片未找到' });
+    }
 
-  deleteImage: protectedProcedure
-    .input(
-      z.object({
-        id: z.number().int().positive(),
-      }),
-    )
-    .handler(async ({ input }) => {
-      const image = await db.query.artActivityImages.findFirst({
-        where: eq(artActivityImages.id, input.id),
-      });
-      if (!image) {
-        throw new ORPCError('NOT_FOUND', { message: '图片未找到' });
-      }
+    await s3.deleteFiles([image.s3FileId]);
 
-      await s3.deleteFile(image.s3FileId);
-
-      await db.delete(artActivityImages).where(eq(artActivityImages.id, input.id));
-    }),
+    await triggerVercelBuild();
+  }),
 };

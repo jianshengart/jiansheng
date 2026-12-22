@@ -4,7 +4,7 @@
       v-for="activity in activities"
       :key="activity.id"
       :title="activity.title"
-      :date="activity.date ? new Date(activity.date).toLocaleDateString('en-US') : undefined"
+      :date="activity.date?.toLocaleDateString('en-US', { timeZone: 'UTC' })"
       :image="activity.images[0]?.url ?? ''"
       :ui="{ image: 'p-2 border border-default' }"
     >

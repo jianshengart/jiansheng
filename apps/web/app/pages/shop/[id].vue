@@ -20,43 +20,9 @@
       description="This product does not exist or has been removed."
     />
 
-    <div
-      v-else-if="product"
-      :class="{ 'opacity-0': status === 'pending', 'animate-fade-in': status !== 'pending' }"
-      class="grid gap-4 md:gap-8 md:grid-cols-5"
-    >
+    <div v-else-if="product" class="animate-fade-in grid gap-4 md:gap-8 md:grid-cols-5">
       <div class="md:col-span-3">
-        <UCarousel
-          v-if="product.images.length > 1"
-          v-slot="{ item }"
-          loop
-          arrows
-          :prev="{ variant: 'soft' }"
-          :next="{ variant: 'soft' }"
-          :items="product.images"
-          :ui="{
-            container: '',
-            prev: 'sm:start-4',
-            next: 'sm:end-4',
-          }"
-        >
-          <LoadingImage
-            :src="item.url!"
-            wrapper-class="relative w-full"
-            image-class="w-full object-cover transition-opacity duration-500 ease-in-out"
-          />
-        </UCarousel>
-
-        <LoadingImage
-          v-else-if="product.images[0]?.url"
-          :src="product.images[0].url"
-          wrapper-class="relative w-full"
-          image-class="w-full object-cover transition-opacity duration-500 ease-in-out"
-        />
-
-        <div v-else class="bg-muted flex h-105 items-center justify-center">
-          <Icon name="lucide:image-off" size="40" />
-        </div>
+        <ImageGallery :images="product.images" />
 
         <UPageCard
           v-if="product.description"
@@ -85,7 +51,7 @@
                 <div>
                   <dt>Quantity:</dt>
                   <dd class="mt-2">
-                    <UInputNumber v-model="quantity" class="w-24" />
+                    <UInputNumber v-model="quantity" :min="1" class="w-24" />
                   </dd>
                 </div>
               </dl>
@@ -133,7 +99,7 @@ const route = useRoute();
 const { $orpc } = useNuxtApp();
 const queryClient = useQueryClient();
 
-const items = ref<AccordionItem[]>([
+const items: AccordionItem[] = [
   {
     label: 'PACKING',
     content:
@@ -154,7 +120,7 @@ const items = ref<AccordionItem[]>([
     content:
       'To keep your product looking its best, we recommend spot cleaning with a damp cloth. Avoid using harsh chemicals or abrasive materials.',
   },
-]);
+];
 
 const productId = computed(() => Number(route.params.id));
 
@@ -169,16 +135,9 @@ if (import.meta.server) {
 }
 const { data: product, status, error } = useQuery(productQuery);
 
-function formatPrice(amount: number, currency: string) {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: currency.toUpperCase(),
-  }).format(amount / 100);
-}
-
 const cart = useCartStore();
 const toast = useToast();
-const checkoutLoading = ref(false);
+const { checkout, checkoutLoading } = useCheckout();
 
 function addToCart() {
   if (!product.value) return;
@@ -192,24 +151,7 @@ function addToCart() {
 
 async function shopNow() {
   if (!product.value) return;
-
-  checkoutLoading.value = true;
-  try {
-    const { url } = await $orpc.product.createCheckoutSession.call({
-      items: [
-        {
-          productId: product.value.id,
-          quantity: quantity.value,
-        },
-      ],
-    });
-
-    await navigateTo(url, { external: true });
-  } catch (err) {
-    useErrorHandler(err);
-  } finally {
-    checkoutLoading.value = false;
-  }
+  await checkout([{ productId: product.value.id, quantity: quantity.value }]);
 }
 
 useSeoMeta({
@@ -217,17 +159,3 @@ useSeoMeta({
   description: () => (product.value ? toPlainText(product.value.description) : undefined),
 });
 </script>
-
-<style scoped>
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-.animate-fade-in {
-  animation: fade-in 0.5s ease forwards;
-}
-</style>

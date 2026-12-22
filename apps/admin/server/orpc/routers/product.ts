@@ -1,296 +1,236 @@
+import { DEFAULT_CURRENCY } from '@jiansheng/shared/constants';
 import { db } from '@jiansheng/shared/db';
-import { env } from '@jiansheng/shared/env';
 import { s3 } from '@jiansheng/shared/s3';
 import { productImages, products } from '@jiansheng/shared/schema';
+import { stripe } from '@jiansheng/shared/stripe';
 import { ORPCError } from '@orpc/server';
-import { desc, eq } from 'drizzle-orm';
-import { nanoid } from 'nanoid';
-import Stripe from 'stripe';
+import { desc, eq, inArray } from 'drizzle-orm';
 import z from 'zod';
 
+import { firstRow } from '../../utils/firstRow';
+import { createImageUpload, withImageUrls } from '../../utils/images';
 import { protectedProcedure } from '../orpc';
+import { createImageInput, idInput, idSchema, optionalLongText, requiredText } from '../schemas';
 
-const stripe = new Stripe(env.STRIPE_SECRET_KEY);
-const CAD_CURRENCY = 'cad';
+const productInput = z.object({
+  name: requiredText,
+  description: optionalLongText,
+  workId: idSchema.nullish(),
+  active: z.boolean().optional(),
+  /** Price in the currency's smallest unit, e.g. cents. */
+  unitAmount: z.number().int().nonnegative(),
+  metadata: z.record(z.string(), z.string()).optional(),
+  /** Uploaded images to attach. Images already attached are kept. */
+  imageIds: z.array(idSchema).default([]),
+});
 
 async function syncStripeProductImages(productId: number, stripeProductId: string) {
   const images = await db.query.productImages.findMany({
     where: eq(productImages.productId, productId),
   });
 
-  const imageUrls = images.map((image) => s3.getFileUrl(image.s3FileId));
-
   await stripe.products.update(stripeProductId, {
-    images: imageUrls,
+    images: images.map((image) => s3.getFileUrl(image.s3FileId)),
   });
 }
 
+/** Archives a price that is no longer referenced. Failing to do so does not affect checkout. */
+async function archiveStripePrice(stripePriceId: string) {
+  try {
+    await stripe.prices.update(stripePriceId, { active: false });
+  } catch (error) {
+    console.error(`Failed to archive Stripe price ${stripePriceId}:`, error);
+  }
+}
+
 export const productRouter = {
-  create: protectedProcedure
-    .input(
-      z.object({
-        name: z.string().min(1).max(255),
-        description: z.string().max(2000).optional(),
-        workId: z.number().int().positive().nullable().optional(),
-        active: z.boolean().optional(),
-        unitAmount: z.number().int().nonnegative(),
-        metadata: z.record(z.string(), z.string()).optional(),
-        imageIds: z.array(z.number().int().positive()).optional(),
-      }),
-    )
-    .handler(async ({ input }) => {
-      const stripeProduct = await stripe.products.create({
-        name: input.name,
-        description: input.description,
-        active: input.active,
-        metadata: input.metadata,
-      });
+  create: protectedProcedure.input(productInput).handler(async ({ input }) => {
+    const { imageIds, metadata, ...values } = input;
 
-      const stripePrice = await stripe.prices.create({
-        product: stripeProduct.id,
-        unit_amount: input.unitAmount,
-        currency: CAD_CURRENCY,
-        active: input.active,
-      });
+    const stripeProduct = await stripe.products.create({
+      name: input.name,
+      description: input.description || undefined,
+      active: input.active,
+      metadata,
+    });
 
-      let product: typeof products.$inferSelect | undefined;
+    const stripePrice = await stripe.prices.create({
+      product: stripeProduct.id,
+      unit_amount: input.unitAmount,
+      currency: DEFAULT_CURRENCY,
+      active: input.active,
+    });
 
-      try {
-        product = (
-          await db
+    let product: typeof products.$inferSelect;
+
+    try {
+      product = await db.transaction(async (tx) => {
+        const created = firstRow(
+          await tx
             .insert(products)
             .values({
+              ...values,
               stripeProductId: stripeProduct.id,
               stripePriceId: stripePrice.id,
-              workId: input.workId,
-              name: input.name,
-              description: input.description,
-              active: input.active,
-              unitAmount: input.unitAmount,
-              currency: CAD_CURRENCY,
-              metadata: input.metadata ? JSON.stringify(input.metadata) : undefined,
+              currency: DEFAULT_CURRENCY,
+              metadata: metadata && JSON.stringify(metadata),
             })
-            .returning()
-        )[0];
-      } catch {
-        await stripe.prices.update(stripePrice.id, { active: false });
-        await stripe.products.update(stripeProduct.id, { active: false });
-        throw new ORPCError('INTERNAL_SERVER_ERROR', { message: 'Failed to create product' });
-      }
+            .returning(),
+        );
+        await tx
+          .update(productImages)
+          .set({ productId: created.id })
+          .where(inArray(productImages.id, imageIds));
 
-      if (!product) {
-        throw new ORPCError('INTERNAL_SERVER_ERROR', { message: 'Failed to create product' });
-      }
+        return created;
+      });
+    } catch (error) {
+      // Stripe objects cannot be rolled back with the transaction, so archive them instead
+      await stripe.prices.update(stripePrice.id, { active: false });
+      await stripe.products.update(stripeProduct.id, { active: false });
+      throw new ORPCError('INTERNAL_SERVER_ERROR', { message: '商品创建失败', cause: error });
+    }
 
-      if (input.imageIds?.length) {
-        for (const imageId of input.imageIds) {
-          await db
-            .update(productImages)
-            .set({
-              productId: product.id,
-            })
-            .where(eq(productImages.id, imageId));
-        }
+    if (imageIds.length) {
+      await syncStripeProductImages(product.id, stripeProduct.id);
+    }
 
-        await syncStripeProductImages(product.id, stripeProduct.id);
-      }
-
-      return product;
-    }),
+    return product;
+  }),
 
   update: protectedProcedure
-    .input(
-      z.object({
-        id: z.number().int().positive(),
-        name: z.string().min(1).max(255).optional(),
-        description: z.string().max(10000).nullable().optional(),
-        workId: z.number().int().positive().nullable().optional(),
-        active: z.boolean().optional(),
-        unitAmount: z.number().int().nonnegative().nullable().optional(),
-        metadata: z.record(z.string(), z.string()).nullable().optional(),
-        imageIds: z.array(z.number().int().positive()).optional(),
-      }),
-    )
+    .input(productInput.partial().extend(idInput.shape))
     .handler(async ({ input }) => {
+      const { id, imageIds = [], metadata, ...values } = input;
+
       const existing = await db.query.products.findFirst({
-        where: eq(products.id, input.id),
+        where: eq(products.id, id),
       });
 
       if (!existing) {
-        throw new ORPCError('NOT_FOUND', { message: 'Product not found' });
+        throw new ORPCError('NOT_FOUND', { message: '商品未找到' });
       }
 
-      const nextStripeProductId = existing.stripeProductId;
-      const nextUnitAmount =
-        input.unitAmount === undefined ? existing.unitAmount : input.unitAmount;
+      const active = input.active ?? existing.active;
+      const unitAmount = input.unitAmount ?? existing.unitAmount;
 
-      await stripe.products.update(nextStripeProductId, {
+      if (unitAmount === null) {
+        throw new ORPCError('BAD_REQUEST', { message: '请输入价格' });
+      }
+
+      await stripe.products.update(existing.stripeProductId, {
         name: input.name,
+        // Stripe clears the description when given an empty string
         description: input.description === null ? '' : input.description,
         active: input.active,
-        metadata: input.metadata ?? undefined,
+        metadata,
       });
 
+      // The amount and currency of a Stripe price are immutable, so changing either needs a new one
       let stripePriceId = existing.stripePriceId;
-      if (input.unitAmount !== undefined || input.active !== undefined) {
-        if (nextUnitAmount == null) {
-          throw new ORPCError('BAD_REQUEST', {
-            message: 'unitAmount is required to create a Stripe price',
-          });
-        }
-
+      if (
+        !stripePriceId ||
+        unitAmount !== existing.unitAmount ||
+        existing.currency !== DEFAULT_CURRENCY
+      ) {
         const stripePrice = await stripe.prices.create({
-          product: nextStripeProductId,
-          unit_amount: nextUnitAmount,
-          currency: CAD_CURRENCY,
-          active: input.active ?? existing.active,
+          product: existing.stripeProductId,
+          unit_amount: unitAmount,
+          currency: DEFAULT_CURRENCY,
+          active,
         });
         stripePriceId = stripePrice.id;
+      } else {
+        await stripe.prices.update(stripePriceId, { active });
       }
 
-      await db
-        .update(products)
-        .set({
-          stripePriceId,
-          name: input.name,
-          description: input.description,
-          workId: input.workId,
-          active: input.active,
-          unitAmount: input.unitAmount,
-          currency: CAD_CURRENCY,
-          metadata:
-            input.metadata === undefined
-              ? undefined
-              : input.metadata === null
-                ? null
-                : JSON.stringify(input.metadata),
-        })
-        .where(eq(products.id, input.id));
-
-      if (input.imageIds) {
-        await db
-          .update(productImages)
+      await db.transaction(async (tx) => {
+        await tx
+          .update(products)
           .set({
-            productId: null,
+            ...values,
+            stripePriceId,
+            currency: DEFAULT_CURRENCY,
+            metadata: metadata && JSON.stringify(metadata),
           })
-          .where(eq(productImages.productId, input.id));
+          .where(eq(products.id, id));
+        await tx
+          .update(productImages)
+          .set({ productId: id })
+          .where(inArray(productImages.id, imageIds));
+      });
 
-        for (const imageId of input.imageIds) {
-          await db
-            .update(productImages)
-            .set({
-              productId: input.id,
-            })
-            .where(eq(productImages.id, imageId));
-        }
+      if (existing.stripePriceId && existing.stripePriceId !== stripePriceId) {
+        await archiveStripePrice(existing.stripePriceId);
+      }
 
-        await syncStripeProductImages(input.id, nextStripeProductId);
+      if (imageIds.length) {
+        await syncStripeProductImages(id, existing.stripeProductId);
       }
     }),
 
-  delete: protectedProcedure
-    .input(
-      z.object({
-        id: z.number().int().positive(),
-      }),
-    )
-    .handler(async ({ input }) => {
-      const existing = await db.query.products.findFirst({
-        where: eq(products.id, input.id),
-      });
+  delete: protectedProcedure.input(idInput).handler(async ({ input }) => {
+    const existing = await db.query.products.findFirst({
+      where: eq(products.id, input.id),
+      with: {
+        images: true,
+      },
+    });
 
-      if (!existing) {
-        throw new ORPCError('NOT_FOUND', { message: 'Product not found' });
-      }
+    if (!existing) {
+      throw new ORPCError('NOT_FOUND', { message: '商品未找到' });
+    }
 
-      const existingImages = await db.query.productImages.findMany({
-        where: eq(productImages.productId, input.id),
-      });
+    if (existing.stripePriceId) {
+      await stripe.prices.update(existing.stripePriceId, { active: false });
+    }
+    await stripe.products.update(existing.stripeProductId, { active: false });
 
-      await Promise.all(existingImages.map((image) => s3.deleteFile(image.s3FileId)));
-
-      if (existing.stripePriceId) {
-        await stripe.prices.update(existing.stripePriceId, { active: false });
-      }
-      await stripe.products.update(existing.stripeProductId, { active: false });
-
-      await db.delete(products).where(eq(products.id, input.id));
-    }),
+    await db.delete(products).where(eq(products.id, input.id));
+    await s3.deleteFiles(existing.images.map((image) => image.s3FileId));
+  }),
 
   list: protectedProcedure.handler(async () => {
-    const productsRes = await db.query.products.findMany({
+    const productList = await db.query.products.findMany({
       orderBy: [desc(products.id)],
       with: {
         images: true,
       },
     });
 
-    return productsRes.map((product) => ({
-      ...product,
-      images: product.images.map((image) => ({
-        ...image,
-        url: s3.getFileUrl(image.s3FileId),
-      })),
-    }));
+    return productList.map((product) => ({ ...product, images: withImageUrls(product.images) }));
   }),
 
-  createImage: protectedProcedure
-    .input(
-      z.object({
-        fileName: z.string().optional(),
-      }),
-    )
-    .handler(async ({ input }) => {
-      const s3FileId = nanoid(20);
+  createImage: protectedProcedure.input(createImageInput).handler(async ({ input }) => {
+    const { s3FileId, uploadUrl } = await createImageUpload();
+    const image = firstRow(
+      await db
+        .insert(productImages)
+        .values({ s3FileId, fileName: input.fileName })
+        .returning({ id: productImages.id }),
+    );
 
-      const id = (
-        await db
-          .insert(productImages)
-          .values({
-            s3FileId,
-            fileName: input.fileName || null,
-          })
-          .returning()
-      )[0]?.id;
+    return { id: image.id, url: uploadUrl };
+  }),
 
-      const url = await s3.getUploadPresignedUrl(s3FileId);
-      if (!url)
-        throw new ORPCError('INTERNAL_SERVER_ERROR', { message: 'Unable to get upload URL' });
+  deleteImage: protectedProcedure.input(idInput).handler(async ({ input }) => {
+    const image = await db.query.productImages.findFirst({
+      where: eq(productImages.id, input.id),
+      with: {
+        product: true,
+      },
+    });
 
-      return { id, url };
-    }),
+    if (!image) {
+      throw new ORPCError('NOT_FOUND', { message: '图片未找到' });
+    }
 
-  deleteImage: protectedProcedure
-    .input(
-      z.object({
-        id: z.number().int().positive(),
-      }),
-    )
-    .handler(async ({ input }) => {
-      const image = await db.query.productImages.findFirst({
-        where: eq(productImages.id, input.id),
-      });
+    await db.delete(productImages).where(eq(productImages.id, input.id));
 
-      if (!image) {
-        throw new ORPCError('NOT_FOUND', { message: 'Product image not found' });
-      }
+    if (image.product) {
+      await syncStripeProductImages(image.product.id, image.product.stripeProductId);
+    }
 
-      let stripeProductId: string | null = null;
-      if (image.productId) {
-        const product = await db.query.products.findFirst({
-          where: eq(products.id, image.productId),
-        });
-
-        if (product) {
-          stripeProductId = product.stripeProductId;
-        }
-      }
-
-      await s3.deleteFile(image.s3FileId);
-      await db.delete(productImages).where(eq(productImages.id, input.id));
-
-      if (image.productId && stripeProductId) {
-        await syncStripeProductImages(image.productId, stripeProductId);
-      }
-    }),
+    await s3.deleteFiles([image.s3FileId]);
+  }),
 };

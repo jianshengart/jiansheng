@@ -25,16 +25,12 @@
             <div v-for="(preview, index) in series.works" :key="preview.id">
               <UCard
                 :ui="{ body: 'p-2!' }"
-                :work="preview"
                 :class="{
                   'hidden md:block': index === 2,
                   'hidden lg:block': index === 3,
                 }"
               >
-                <LoadingImage v-if="preview.images[0]?.url" :src="preview.images[0].url" />
-                <div v-else class="bg-muted flex items-center justify-center aspect-square">
-                  <Icon name="lucide:image-off" size="40" />
-                </div>
+                <CoverImage :src="preview.images[0]?.url" />
               </UCard>
             </div>
           </div>

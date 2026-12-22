@@ -10,6 +10,8 @@ import {
   varchar,
 } from 'drizzle-orm/pg-core';
 
+import { SHIPPING_STATUSES } from './constants';
+
 export const products = pgTable('products', {
   id: integer().primaryKey().generatedAlwaysAsIdentity(),
   stripeProductId: varchar('stripe_product_id', { length: 255 }).unique().notNull(),
@@ -227,7 +229,10 @@ export const workImages = pgTable(
 
 export const workRelations = relations(works, ({ many, one }) => ({
   images: many(workImages),
-  category: one(worksCategories),
+  category: one(worksCategories, {
+    fields: [works.categoryId],
+    references: [worksCategories.id],
+  }),
   series: one(workSeries, {
     fields: [works.seriesId],
     references: [workSeries.id],
@@ -252,7 +257,9 @@ export const workSeriesRelations = relations(workSeries, ({ many }) => ({
 export const orderShipments = pgTable('order_shipments', {
   id: integer().primaryKey().generatedAlwaysAsIdentity(),
   stripeSessionId: varchar('stripe_session_id', { length: 255 }).unique().notNull(),
-  shippingStatus: varchar('shipping_status', { length: 50 }).default('pending').notNull(),
+  shippingStatus: varchar('shipping_status', { length: 50, enum: SHIPPING_STATUSES })
+    .default('pending')
+    .notNull(),
   trackingNumber: varchar('tracking_number', { length: 255 }),
   carrier: varchar({ length: 255 }),
   notes: text(),

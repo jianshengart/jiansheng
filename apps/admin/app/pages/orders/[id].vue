@@ -23,62 +23,21 @@
       <div v-else-if="order" class="space-y-6 w-full lg:max-w-4xl mx-auto">
         <!-- Order summary -->
         <UPageGrid class="lg:grid-cols-3 gap-4 sm:gap-6 lg:gap-px">
-          <UPageCard
-            icon="i-lucide-credit-card"
-            title="金额"
-            variant="subtle"
-            :ui="{
-              container: 'gap-y-1.5',
-              wrapper: 'items-start',
-              leading: 'p-2.5 rounded-full bg-primary/10 ring ring-inset ring-primary/25 flex-col',
-              title: 'font-normal text-muted text-xs uppercase',
-            }"
-            class="lg:rounded-none first:rounded-l-lg last:rounded-r-lg hover:z-1"
-          >
-            <div class="flex items-center gap-2">
-              <span class="text-2xl font-semibold text-highlighted">
-                {{ formatAmount(order.amountTotal, order.currency) }}
-              </span>
-            </div>
-          </UPageCard>
+          <AdminStatCard icon="i-lucide-credit-card" title="金额">
+            {{ formatAmount(order.amountTotal, order.currency) }}
+          </AdminStatCard>
 
-          <UPageCard
-            icon="i-lucide-check-circle"
-            title="支付状态"
-            variant="subtle"
-            :ui="{
-              container: 'gap-y-1.5',
-              wrapper: 'items-start',
-              leading: 'p-2.5 rounded-full bg-primary/10 ring ring-inset ring-primary/25 flex-col',
-              title: 'font-normal text-muted text-xs uppercase',
-            }"
-            class="lg:rounded-none first:rounded-l-lg last:rounded-r-lg hover:z-1"
-          >
-            <div class="flex items-center gap-2">
-              <UBadge :color="paymentColor" variant="subtle" size="lg">
-                {{ paymentLabel }}
-              </UBadge>
-            </div>
-          </UPageCard>
+          <AdminStatCard icon="i-lucide-check-circle" title="支付状态">
+            <UBadge v-bind="getPaymentStatusDisplay(order.status)" variant="subtle" size="lg" />
+          </AdminStatCard>
 
-          <UPageCard
-            icon="i-lucide-truck"
-            title="物流状态"
-            variant="subtle"
-            :ui="{
-              container: 'gap-y-1.5',
-              wrapper: 'items-start',
-              leading: 'p-2.5 rounded-full bg-primary/10 ring ring-inset ring-primary/25 flex-col',
-              title: 'font-normal text-muted text-xs uppercase',
-            }"
-            class="lg:rounded-none first:rounded-l-lg last:rounded-r-lg hover:z-1"
-          >
-            <div class="flex items-center gap-2">
-              <UBadge :color="shippingColor" variant="subtle" size="lg">
-                {{ shippingLabel }}
-              </UBadge>
-            </div>
-          </UPageCard>
+          <AdminStatCard icon="i-lucide-truck" title="物流状态">
+            <UBadge
+              v-bind="shippingStatusDisplay[order.shippingStatus]"
+              variant="subtle"
+              size="lg"
+            />
+          </AdminStatCard>
         </UPageGrid>
 
         <!-- Customer & Shipping Info -->
@@ -97,7 +56,7 @@
               <USeparator />
               <div class="flex justify-between">
                 <dt class="text-muted">下单时间</dt>
-                <dd>{{ formatDate(order.createdAt) }}</dd>
+                <dd>{{ formatDateTime(order.createdAt, { year: 'numeric' }) }}</dd>
               </div>
             </dl>
           </UPageCard>
@@ -149,8 +108,12 @@
             </div>
 
             <div v-if="order.shippedAt || order.deliveredAt" class="text-sm text-muted space-y-1">
-              <p v-if="order.shippedAt">发货时间: {{ formatDate(order.shippedAt) }}</p>
-              <p v-if="order.deliveredAt">送达时间: {{ formatDate(order.deliveredAt) }}</p>
+              <p v-if="order.shippedAt">
+                发货时间: {{ formatDateTime(order.shippedAt, { year: 'numeric' }) }}
+              </p>
+              <p v-if="order.deliveredAt">
+                送达时间: {{ formatDateTime(order.deliveredAt, { year: 'numeric' }) }}
+              </p>
             </div>
 
             <div class="flex justify-end">
@@ -169,9 +132,13 @@
 </template>
 
 <script setup lang="ts">
+import { SHIPPING_STATUSES } from '@jiansheng/shared/constants';
+import type { ShippingStatus } from '@jiansheng/shared/constants';
 import type { TableColumn } from '@nuxt/ui';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { h } from 'vue';
+
+import type { RouterOutput } from '~/types/orpc';
 
 const route = useRoute();
 const { $orpc } = useNuxtApp();
@@ -186,74 +153,8 @@ const { data: order, status } = useQuery(() =>
 
 const isLoading = computed(() => status.value === 'pending');
 
-// --- Payment status ---
-const paymentColor = computed(() => {
-  switch (order.value?.status) {
-    case 'paid':
-      return 'success' as const;
-    case 'unpaid':
-      return 'warning' as const;
-    case 'no_payment_required':
-      return 'info' as const;
-    default:
-      return 'neutral' as const;
-  }
-});
-
-const paymentLabel = computed(() => {
-  switch (order.value?.status) {
-    case 'paid':
-      return '已支付';
-    case 'unpaid':
-      return '未支付';
-    case 'no_payment_required':
-      return '无需支付';
-    default:
-      return order.value?.status ?? '–';
-  }
-});
-
-// --- Shipping status ---
-const shippingColor = computed(() => {
-  switch (order.value?.shippingStatus) {
-    case 'pending':
-      return 'neutral' as const;
-    case 'processing':
-      return 'warning' as const;
-    case 'shipped':
-      return 'info' as const;
-    case 'delivered':
-      return 'success' as const;
-    case 'cancelled':
-      return 'error' as const;
-    default:
-      return 'neutral' as const;
-  }
-});
-
-const shippingLabel = computed(() => {
-  switch (order.value?.shippingStatus) {
-    case 'pending':
-      return '待处理';
-    case 'processing':
-      return '处理中';
-    case 'shipped':
-      return '已发货';
-    case 'delivered':
-      return '已送达';
-    case 'cancelled':
-      return '已取消';
-    default:
-      return order.value?.shippingStatus ?? '–';
-  }
-});
-
 // --- Line items table ---
-interface LineItem {
-  description: string | null;
-  quantity: number | null;
-  amountTotal: number;
-}
+type LineItem = RouterOutput['order']['get']['lineItems'][number];
 
 const itemColumns: TableColumn<LineItem>[] = [
   {
@@ -280,19 +181,16 @@ const itemColumns: TableColumn<LineItem>[] = [
 const shippingSubmitLoading = ref(false);
 
 const shippingForm = reactive({
-  shippingStatus: 'pending',
+  shippingStatus: 'pending' as ShippingStatus,
   trackingNumber: '',
   carrier: '',
   notes: '',
 });
 
-const shippingStatusOptions = [
-  { label: '待处理', value: 'pending' },
-  { label: '处理中', value: 'processing' },
-  { label: '已发货', value: 'shipped' },
-  { label: '已送达', value: 'delivered' },
-  { label: '已取消', value: 'cancelled' },
-];
+const shippingStatusOptions = SHIPPING_STATUSES.map((status) => ({
+  label: shippingStatusDisplay[status].label,
+  value: status,
+}));
 
 // Sync form when order data loads
 watch(
@@ -315,43 +213,17 @@ async function onShippingSubmit() {
   try {
     await $orpc.order.updateShipping.call({
       stripeSessionId: order.value.id,
-      shippingStatus: shippingForm.shippingStatus as
-        | 'pending'
-        | 'processing'
-        | 'shipped'
-        | 'delivered'
-        | 'cancelled',
+      shippingStatus: shippingForm.shippingStatus,
       trackingNumber: shippingForm.trackingNumber || null,
       carrier: shippingForm.carrier || null,
       notes: shippingForm.notes || null,
     });
     toast.add({ title: '物流状态已更新', color: 'success' });
-    await queryClient.invalidateQueries({ queryKey: $orpc.order.get.key({ type: 'query' }) });
+    await queryClient.invalidateQueries({ queryKey: $orpc.order.key() });
   } catch (err) {
     useErrorHandler(err);
   } finally {
     shippingSubmitLoading.value = false;
   }
-}
-
-// --- Formatters ---
-function formatAmount(amount: number | null, currency: string | null): string {
-  if (amount == null) return '–';
-  const value = amount / 100;
-  return new Intl.NumberFormat('en-CA', {
-    style: 'currency',
-    currency: (currency ?? 'cad').toUpperCase(),
-  }).format(value);
-}
-
-function formatDate(date: Date | string) {
-  const d = typeof date === 'string' ? new Date(date) : date;
-  return d.toLocaleDateString('zh-CN', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 }
 </script>

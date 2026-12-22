@@ -24,20 +24,12 @@
         </UFormField>
 
         <UFormField label="Markdown 内容" name="markdown">
-          <UEditor
-            v-slot="{ editor }"
+          <AdminMarkdownEditor
             v-model="currentState.markdown"
-            content-type="markdown"
             placeholder="输入页面内容..."
             :ui="{ base: 'p-8 sm:px-16' }"
-            class="w-full min-h-80 border border-default"
-          >
-            <UEditorToolbar
-              :editor="editor"
-              :items="editorToolbarItems"
-              class="border-b border-default px-3 py-2 overflow-x-auto"
-            />
-          </UEditor>
+            class="min-h-80 rounded-none"
+          />
         </UFormField>
 
         <UButton type="submit" :loading="isSaving[selectedSlug]"> 保存 </UButton>
@@ -47,7 +39,9 @@
 </template>
 
 <script setup lang="ts">
-import type { EditorToolbarItem, NavigationMenuItem } from '@nuxt/ui';
+import { PAGE_SLUGS } from '@jiansheng/shared/constants';
+import type { PageSlug } from '@jiansheng/shared/constants';
+import type { NavigationMenuItem } from '@nuxt/ui';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import * as z from 'zod';
 
@@ -61,31 +55,25 @@ const schema = z.object({
   markdown: z.string().min(1, '请输入内容'),
 });
 
-type PageSlug = 'about' | 'contact';
 type FormState = z.infer<typeof schema>;
 
 const selectedSlug = ref<PageSlug>('about');
 
-const menuItems = computed<NavigationMenuItem[][]>(() => [
-  [
-    {
-      label: 'About 页面',
-      active: selectedSlug.value === 'about',
-      onSelect: (e: Event) => {
-        e.preventDefault();
-        selectedSlug.value = 'about';
-      },
+const pageLabels: Record<PageSlug, string> = {
+  about: 'About 页面',
+  contact: 'Contact 页面',
+};
+
+const menuItems = computed<NavigationMenuItem[]>(() =>
+  PAGE_SLUGS.map((slug) => ({
+    label: pageLabels[slug],
+    active: selectedSlug.value === slug,
+    onSelect: (e: Event) => {
+      e.preventDefault();
+      selectedSlug.value = slug;
     },
-    {
-      label: 'Contact 页面',
-      active: selectedSlug.value === 'contact',
-      onSelect: (e: Event) => {
-        e.preventDefault();
-        selectedSlug.value = 'contact';
-      },
-    },
-  ],
-]);
+  })),
+);
 
 const states = reactive<Record<PageSlug, FormState>>({
   about: {
@@ -107,26 +95,6 @@ const isSaving = reactive<Record<PageSlug, boolean>>({
 
 const currentState = computed(() => states[selectedSlug.value]);
 
-const editorToolbarItems: EditorToolbarItem[][] = [
-  [
-    { kind: 'heading', level: 1, icon: 'i-lucide-heading-1' },
-    { kind: 'heading', level: 2, icon: 'i-lucide-heading-2' },
-    { kind: 'heading', level: 3, icon: 'i-lucide-heading-3' },
-  ],
-  [
-    { kind: 'mark', mark: 'bold', icon: 'i-lucide-bold' },
-    { kind: 'mark', mark: 'italic', icon: 'i-lucide-italic' },
-    { kind: 'mark', mark: 'underline', icon: 'i-lucide-underline' },
-  ],
-  [
-    { kind: 'bulletList', icon: 'i-lucide-list' },
-    { kind: 'orderedList', icon: 'i-lucide-list-ordered' },
-    { kind: 'blockquote', icon: 'i-lucide-text-quote' },
-    { kind: 'codeBlock', icon: 'i-lucide-square-code' },
-    { kind: 'link', icon: 'i-lucide-link' },
-  ],
-];
-
 const { data: pages } = useQuery($orpc.pageContent.list.queryOptions());
 
 watch(
@@ -136,7 +104,7 @@ watch(
       return;
     }
 
-    for (const slug of ['about', 'contact'] as const) {
+    for (const slug of PAGE_SLUGS) {
       const page = items.find((item) => item.slug === slug);
       if (!page) {
         continue;
@@ -156,7 +124,7 @@ async function onSubmit(slug: PageSlug) {
     await $orpc.pageContent.upsert.call({
       slug,
       title: states[slug].title,
-      description: states[slug].description || undefined,
+      description: states[slug].description || null,
       markdown: states[slug].markdown,
     });
 

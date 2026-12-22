@@ -75,7 +75,7 @@
           icon="lucide:credit-card"
           block
           :loading="checkoutLoading"
-          @click="checkout"
+          @click="checkoutCart"
         />
 
         <UButton label="Clear Cart" variant="outline" color="neutral" block @click="cart.clear()" />
@@ -86,34 +86,9 @@
 
 <script setup lang="ts">
 const cart = useCartStore();
-const { $orpc } = useNuxtApp();
+const { checkout, checkoutLoading } = useCheckout();
 
-const checkoutLoading = ref(false);
-
-async function checkout() {
-  if (cart.items.length === 0) return;
-
-  checkoutLoading.value = true;
-  try {
-    const { url } = await $orpc.product.createCheckoutSession.call({
-      items: cart.items.map((item) => ({
-        productId: item.productId,
-        quantity: item.quantity,
-      })),
-    });
-
-    await navigateTo(url, { external: true });
-  } catch (err) {
-    useErrorHandler(err);
-  } finally {
-    checkoutLoading.value = false;
-  }
-}
-
-function formatPrice(amount: number, currency: string) {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: currency.toUpperCase(),
-  }).format(amount / 100);
+async function checkoutCart() {
+  await checkout(cart.items.map(({ productId, quantity }) => ({ productId, quantity })));
 }
 </script>

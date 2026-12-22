@@ -35,6 +35,20 @@ class S3Controller {
       Key: key,
     });
   }
+
+  /**
+   * Best-effort cleanup for files whose database rows are already gone. Failures are logged
+   * rather than thrown: a leftover file is harmless, and the caller has nothing to retry.
+   */
+  async deleteFiles(keys: string[]) {
+    const results = await Promise.allSettled(keys.map((key) => this.deleteFile(key)));
+
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        console.error(`Failed to delete S3 file ${keys[index]}:`, result.reason);
+      }
+    });
+  }
 }
 
 export const s3 = new S3Controller();

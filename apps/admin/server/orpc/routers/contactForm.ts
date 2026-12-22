@@ -1,51 +1,28 @@
 import { db } from '@jiansheng/shared/db';
 import { contactForms } from '@jiansheng/shared/schema';
-import { eq } from 'drizzle-orm';
-import z from 'zod';
+import { desc, eq, not } from 'drizzle-orm';
 
 import { protectedProcedure } from '../orpc';
+import { idInput } from '../schemas';
 
 export const contactFormRouter = {
   list: protectedProcedure.handler(async () => {
-    const forms = await db.query.contactForms.findMany({
-      orderBy: (form, { desc }) => [desc(form.createdAt)],
+    return await db.query.contactForms.findMany({
+      orderBy: [desc(contactForms.createdAt)],
     });
-    return forms;
   }),
 
-  toggleRead: protectedProcedure
-    .input(
-      z.object({
-        id: z.number(),
-      }),
-    )
-    .handler(async ({ input }) => {
-      const form = await db.query.contactForms.findFirst({
-        where: eq(contactForms.id, input.id),
-      });
-      if (form) {
-        await db
-          .update(contactForms)
-          .set({ unread: !form.unread })
-          .where(eq(contactForms.id, input.id));
-      }
-    }),
+  toggleRead: protectedProcedure.input(idInput).handler(async ({ input }) => {
+    await db
+      .update(contactForms)
+      .set({ unread: not(contactForms.unread) })
+      .where(eq(contactForms.id, input.id));
+  }),
 
-  toggleStarred: protectedProcedure
-    .input(
-      z.object({
-        id: z.number(),
-      }),
-    )
-    .handler(async ({ input }) => {
-      const form = await db.query.contactForms.findFirst({
-        where: eq(contactForms.id, input.id),
-      });
-      if (form) {
-        await db
-          .update(contactForms)
-          .set({ starred: !form.starred })
-          .where(eq(contactForms.id, input.id));
-      }
-    }),
+  toggleStarred: protectedProcedure.input(idInput).handler(async ({ input }) => {
+    await db
+      .update(contactForms)
+      .set({ starred: not(contactForms.starred) })
+      .where(eq(contactForms.id, input.id));
+  }),
 };
