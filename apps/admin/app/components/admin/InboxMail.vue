@@ -86,39 +86,41 @@ const toast = useToast();
 
 const readButtonLoading = ref(false);
 async function toggleRead() {
+  readButtonLoading.value = true;
   try {
-    readButtonLoading.value = true;
     await $orpc.contactForm.toggleRead.call({ id: mail.id });
     dirtyMail.value.unread = !dirtyMail.value.unread;
-    await queryClient.invalidateQueries({
-      queryKey: $orpc.contactForm.list.key({ type: 'query' }),
-    });
-    readButtonLoading.value = false;
+    await invalidateMails();
   } catch {
-    toast.add({
-      title: '操作失败',
-      description: '请稍后再试',
-      color: 'error',
-    });
+    showError();
+  } finally {
+    readButtonLoading.value = false;
   }
 }
 
 const starButtonLoading = ref(false);
 async function toggleStarred() {
+  starButtonLoading.value = true;
   try {
-    starButtonLoading.value = true;
     await $orpc.contactForm.toggleStarred.call({ id: mail.id });
     dirtyMail.value.starred = !dirtyMail.value.starred;
-    await queryClient.invalidateQueries({
-      queryKey: $orpc.contactForm.list.key({ type: 'query' }),
-    });
-    starButtonLoading.value = false;
+    await invalidateMails();
   } catch {
-    toast.add({
-      title: '操作失败',
-      description: '请稍后再试',
-      color: 'error',
-    });
+    showError();
+  } finally {
+    starButtonLoading.value = false;
   }
+}
+
+async function invalidateMails() {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: $orpc.contactForm.key() }),
+    // The home page shows the number of unread mails
+    queryClient.invalidateQueries({ queryKey: $orpc.home.key() }),
+  ]);
+}
+
+function showError() {
+  toast.add({ title: '操作失败', description: '请稍后再试', color: 'error' });
 }
 </script>

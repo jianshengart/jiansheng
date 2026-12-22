@@ -7,7 +7,7 @@
     <template #body>
       <!-- Orders table -->
       <UTable
-        :data="orders ?? []"
+        :data="data?.orders ?? []"
         :columns="columns"
         :loading="isLoading"
         class="shrink-0"
@@ -22,12 +22,10 @@
       >
         <template #shippingStatus-cell="{ row }">
           <UBadge
-            :color="shippingStatusColor(row.original.shippingStatus)"
+            v-bind="shippingStatusDisplay[row.original.shippingStatus]"
             variant="subtle"
             size="sm"
-          >
-            {{ shippingStatusLabel(row.original.shippingStatus) }}
-          </UBadge>
+          />
         </template>
 
         <template #actions-cell="{ row }">
@@ -45,7 +43,7 @@
       <!-- Pagination -->
       <div class="flex items-center justify-between mt-4">
         <UButton
-          v-if="cursorStack.length > 0"
+          v-if="cursors.length > 0"
           variant="soft"
           color="neutral"
           icon="i-lucide-chevron-left"
@@ -72,53 +70,33 @@ import type { TableColumn } from '@nuxt/ui';
 import { useQuery } from '@tanstack/vue-query';
 import { h, resolveComponent } from 'vue';
 
+import type { RouterOutput } from '~/types/orpc';
+
 const { $orpc } = useNuxtApp();
 const router = useRouter();
 
 const UBadge = resolveComponent('UBadge');
 
-interface Order {
-  id: string;
-  amountTotal: number | null;
-  currency: string | null;
-  status: string;
-  customerEmail: string | null;
-  customerName: string | null;
-  shippingAddress: string | null;
-  lineItems: { description: string | null; quantity: number | null; amountTotal: number }[];
-  shippingStatus: string;
-  trackingNumber: string | null;
-  carrier: string | null;
-  notes: string | null;
-  shippedAt: Date | null;
-  deliveredAt: Date | null;
-  createdAt: Date;
-}
+type Order = RouterOutput['order']['list']['orders'][number];
 
 const PAGE_SIZE = 25;
-const cursor = ref<string | undefined>(undefined);
-const cursorStack = ref<string[]>([]);
-const orderListInput = computed(() => ({
-  limit: PAGE_SIZE,
-  startingAfter: cursor.value,
-}));
+/** Cursors of the visited pages, ending with the current one. The first page has none. */
+const cursors = ref<string[]>([]);
 
 const { data, status } = useQuery(() =>
-  $orpc.order.list.queryOptions({ input: orderListInput.value }),
+  $orpc.order.list.queryOptions({
+    input: { limit: PAGE_SIZE, startingAfter: cursors.value.at(-1) },
+  }),
 );
 
 const isLoading = computed(() => status.value === 'pending');
-const orders = computed(() => data.value?.orders as Order[] | undefined);
 
 const columns: TableColumn<Order>[] = [
   {
     accessorKey: 'createdAt',
     header: '时间',
     id: 'date',
-    cell: ({ row }) => {
-      const val = row.original.createdAt;
-      return val ? formatDate(val) : '–';
-    },
+    cell: ({ row }) => formatDateTime(row.original.createdAt),
   },
   {
     accessorKey: 'customerName',
@@ -139,14 +117,8 @@ const columns: TableColumn<Order>[] = [
     header: '支付',
     id: 'paymentStatus',
     cell: ({ row }) => {
-      const s = row.original.status;
-      const color =
-        {
-          paid: 'success' as const,
-          unpaid: 'warning' as const,
-          no_payment_required: 'info' as const,
-        }[s] ?? ('neutral' as const);
-      return h(UBadge, { variant: 'subtle', color }, () => statusLabel(s));
+      const { label, color } = getPaymentStatusDisplay(row.original.status);
+      return h(UBadge, { variant: 'subtle', color, label });
     },
   },
   {
@@ -166,84 +138,12 @@ function onRowSelect(_event: Event, row: { original: Order }) {
 
 // --- Pagination ---
 function nextPage() {
-  if (!data.value?.lastId) return;
-  if (cursor.value) {
-    cursorStack.value.push(cursor.value);
-  } else {
-    cursorStack.value.push('');
+  if (data.value?.lastId) {
+    cursors.value.push(data.value.lastId);
   }
-  cursor.value = data.value.lastId;
 }
 
 function prevPage() {
-  const prev = cursorStack.value.pop();
-  cursor.value = prev || undefined;
-}
-
-// --- Formatters ---
-function formatAmount(amount: number | null, currency: string | null): string {
-  if (amount == null) return '–';
-  const value = amount / 100;
-  return new Intl.NumberFormat('en-CA', {
-    style: 'currency',
-    currency: (currency ?? 'cad').toUpperCase(),
-  }).format(value);
-}
-
-function formatDate(date: Date | string) {
-  const d = typeof date === 'string' ? new Date(date) : date;
-  return d.toLocaleDateString('zh-CN', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function statusLabel(status: string) {
-  switch (status) {
-    case 'paid':
-      return '已支付';
-    case 'unpaid':
-      return '未支付';
-    case 'no_payment_required':
-      return '无需支付';
-    default:
-      return status;
-  }
-}
-
-function shippingStatusColor(status: string) {
-  switch (status) {
-    case 'pending':
-      return 'neutral' as const;
-    case 'processing':
-      return 'warning' as const;
-    case 'shipped':
-      return 'info' as const;
-    case 'delivered':
-      return 'success' as const;
-    case 'cancelled':
-      return 'error' as const;
-    default:
-      return 'neutral' as const;
-  }
-}
-
-function shippingStatusLabel(status: string) {
-  switch (status) {
-    case 'pending':
-      return '待处理';
-    case 'processing':
-      return '处理中';
-    case 'shipped':
-      return '已发货';
-    case 'delivered':
-      return '已送达';
-    case 'cancelled':
-      return '已取消';
-    default:
-      return status;
-  }
+  cursors.value.pop();
 }
 </script>

@@ -1,15 +1,37 @@
 import { db } from '@jiansheng/shared/db';
 import { env } from '@jiansheng/shared/env';
-import { s3 } from '@jiansheng/shared/s3';
 import { products } from '@jiansheng/shared/schema';
+import { stripe } from '@jiansheng/shared/stripe';
 import { ORPCError } from '@orpc/server';
 import { and, desc, eq } from 'drizzle-orm';
-import Stripe from 'stripe';
 import z from 'zod';
 
+import { toPublicImages } from '../../utils/images';
 import { publicProcedure, publicQueryProcedure } from '../orpc';
 
-const stripe = new Stripe(env.STRIPE_SECRET_KEY);
+/** Products for listing cards: price, name and a cover image, newest first. */
+async function listActiveProducts(filter?: { workId: number }) {
+  const productList = await db.query.products.findMany({
+    where: and(eq(products.active, true), filter ? eq(products.workId, filter.workId) : undefined),
+    orderBy: [desc(products.id)],
+    columns: {
+      id: true,
+      name: true,
+      currency: true,
+      unitAmount: true,
+    },
+    with: {
+      images: {
+        columns: {
+          s3FileId: true,
+        },
+        limit: 1,
+      },
+    },
+  });
+
+  return productList.map((product) => ({ ...product, images: toPublicImages(product.images) }));
+}
 
 export const productRouter = {
   get: publicQueryProcedure
@@ -41,41 +63,10 @@ export const productRouter = {
         return null;
       }
 
-      return {
-        ...product,
-        images: product.images.map((image) => ({
-          url: s3.getFileUrl(image.s3FileId),
-        })),
-      };
+      return { ...product, images: toPublicImages(product.images) };
     }),
 
-  list: publicQueryProcedure.handler(async () => {
-    const productsRes = await db.query.products.findMany({
-      where: eq(products.active, true),
-      orderBy: [desc(products.id)],
-      columns: {
-        id: true,
-        name: true,
-        currency: true,
-        unitAmount: true,
-      },
-      with: {
-        images: {
-          columns: {
-            s3FileId: true,
-          },
-          limit: 1,
-        },
-      },
-    });
-
-    return productsRes.map((product) => ({
-      ...product,
-      images: product.images.map((image) => ({
-        url: s3.getFileUrl(image.s3FileId),
-      })),
-    }));
-  }),
+  list: publicQueryProcedure.handler(() => listActiveProducts()),
 
   getRelated: publicQueryProcedure
     .input(
@@ -83,33 +74,7 @@ export const productRouter = {
         workId: z.number().int().positive(),
       }),
     )
-    .handler(async ({ input }) => {
-      const productsRes = await db.query.products.findMany({
-        where: and(eq(products.workId, input.workId), eq(products.active, true)),
-        orderBy: [desc(products.id)],
-        columns: {
-          id: true,
-          name: true,
-          currency: true,
-          unitAmount: true,
-        },
-        with: {
-          images: {
-            columns: {
-              s3FileId: true,
-            },
-            limit: 1,
-          },
-        },
-      });
-
-      return productsRes.map((product) => ({
-        ...product,
-        images: product.images.map((image) => ({
-          url: s3.getFileUrl(image.s3FileId),
-        })),
-      }));
-    }),
+    .handler(({ input }) => listActiveProducts({ workId: input.workId })),
 
   createCheckoutSession: publicProcedure
     .input(

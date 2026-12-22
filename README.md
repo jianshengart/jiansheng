@@ -2,8 +2,8 @@
 
 This repository is a Bun workspace with two separate Nuxt projects:
 
-- `apps/web`: public website + public tRPC backend
-- `apps/admin`: admin UI + admin tRPC backend
+- `apps/web`: public website + public oRPC backend
+- `apps/admin`: admin UI + admin oRPC backend
 - `packages/shared`: shared Drizzle schema/connection used by both apps
 
 Install Vite+ (`vp`) once, then use it as the toolchain. Bun stays the package manager.

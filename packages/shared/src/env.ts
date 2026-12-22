@@ -21,8 +21,6 @@ const envSchema = z.object({
   STRIPE_CHECKOUT_SUCCESS_URL: z.url(),
   STRIPE_CHECKOUT_CANCEL_URL: z.url(),
 
-  TOKEN_EXPIRATION_TIME: z.string().default('24h'),
-
   VERCEL_BUILD_HOOK_URL: z.url().optional(),
 });
 

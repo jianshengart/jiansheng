@@ -28,15 +28,7 @@
         class="block group"
       >
         <UCard :ui="{ body: 'p-2!' }">
-          <LoadingImage
-            v-if="product.images[0]?.url"
-            :src="product.images[0].url"
-            wrapper-class="relative aspect-square w-full overflow-hidden"
-            image-class="object-cover w-full h-full aspect-square transition-all duration-500 ease-in-out"
-          />
-          <div v-else class="bg-muted flex items-center justify-center aspect-square">
-            <Icon name="lucide:image-off" size="40" />
-          </div>
+          <CoverImage :src="product.images[0]?.url" />
 
           <div class="py-2 px-1 space-y-1">
             <h3 class="font-semibold font-latin-text-serif text-lg truncate">
@@ -64,29 +56,8 @@ if (import.meta.server) {
 }
 const { data: products, status, error } = useQuery(productListQuery);
 
-function formatPrice(amount: number, currency: string) {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: currency.toUpperCase(),
-  }).format(amount / 100);
-}
-
 useSeoMeta({
   title: 'Shop',
   description: 'Browse and purchase artworks by Jiansheng.',
 });
 </script>
-
-<style scoped>
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-.animate-fade-in {
-  animation: fade-in 0.5s ease forwards;
-}
-</style>

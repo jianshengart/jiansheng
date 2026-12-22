@@ -2,65 +2,55 @@ import { db } from '@jiansheng/shared/db';
 import { s3 } from '@jiansheng/shared/s3';
 import { workImages, works, workSeries } from '@jiansheng/shared/schema';
 import { ORPCError } from '@orpc/server';
-import { desc, eq } from 'drizzle-orm';
-import { nanoid } from 'nanoid';
+import { desc, eq, inArray } from 'drizzle-orm';
 import z from 'zod';
 
+import { firstRow } from '../../utils/firstRow';
+import { createImageUpload, withImageUrls } from '../../utils/images';
 import { protectedProcedure } from '../orpc';
+import {
+  createImageInput,
+  idInput,
+  idSchema,
+  optionalLongText,
+  optionalText,
+  requiredText,
+} from '../schemas';
+
+const seriesInput = z.object({
+  title: requiredText,
+  titleEnglish: optionalText,
+  description: optionalLongText,
+});
+
+const workInput = z.object({
+  title: requiredText,
+  titleEnglish: optionalText,
+  description: optionalLongText,
+  seriesId: idSchema.nullish(),
+  year: z.number().int().positive().nullish(),
+  material: optionalText,
+  dimensions: optionalText,
+  /** Uploaded images to attach. Images already attached are kept. */
+  imageIds: z.array(idSchema).default([]),
+});
 
 export const workRouter = {
-  createSeries: protectedProcedure
-    .input(
-      z.object({
-        title: z.string().min(1),
-        titleEnglish: z.string().optional(),
-        description: z.string().optional(),
-      }),
-    )
-    .handler(async ({ input }) => {
-      return (
-        (
-          await db
-            .insert(workSeries)
-            .values({
-              title: input.title,
-              titleEnglish: input.titleEnglish,
-              description: input.description,
-            })
-            .returning()
-        )[0] ?? null
-      );
-    }),
+  createSeries: protectedProcedure.input(seriesInput).handler(async ({ input }) => {
+    return firstRow(await db.insert(workSeries).values(input).returning());
+  }),
 
   updateSeries: protectedProcedure
-    .input(
-      z.object({
-        id: z.number().int().positive(),
-        title: z.string().min(1),
-        titleEnglish: z.string().optional(),
-        description: z.string().optional(),
-      }),
-    )
+    .input(seriesInput.extend(idInput.shape))
     .handler(async ({ input }) => {
-      await db
-        .update(workSeries)
-        .set({
-          title: input.title,
-          titleEnglish: input.titleEnglish,
-          description: input.description,
-        })
-        .where(eq(workSeries.id, input.id));
+      const { id, ...values } = input;
+
+      await db.update(workSeries).set(values).where(eq(workSeries.id, id));
     }),
 
-  deleteSeries: protectedProcedure
-    .input(
-      z.object({
-        id: z.number().int().positive(),
-      }),
-    )
-    .handler(async ({ input }) => {
-      await db.delete(workSeries).where(eq(workSeries.id, input.id));
-    }),
+  deleteSeries: protectedProcedure.input(idInput).handler(async ({ input }) => {
+    await db.delete(workSeries).where(eq(workSeries.id, input.id));
+  }),
 
   listSeries: protectedProcedure.handler(async () => {
     return await db.query.workSeries.findMany({
@@ -68,128 +58,49 @@ export const workRouter = {
     });
   }),
 
-  create: protectedProcedure
-    .input(
-      z.object({
-        title: z.string(),
-        titleEnglish: z.string().optional(),
-        description: z.string().optional(),
-        imageIds: z.array(z.number()),
-        seriesId: z.number().int().positive().optional(),
-        year: z.number().int().positive().optional(),
-        material: z.string().optional(),
-        dimensions: z.string().optional(),
-      }),
-    )
-    .handler(async ({ input }) => {
-      const id = (
-        await db
-          .insert(works)
-          .values({
-            title: input.title,
-            titleEnglish: input.titleEnglish,
-            description: input.description,
-            seriesId: input.seriesId,
-            year: input.year,
-            material: input.material,
-            dimensions: input.dimensions,
-          })
-          .returning()
-      )[0]?.id;
+  create: protectedProcedure.input(workInput).handler(async ({ input }) => {
+    const { imageIds, ...values } = input;
 
-      for (const fileId of input.imageIds) {
-        await db
-          .update(workImages)
-          .set({
-            workId: id,
-          })
-          .where(eq(workImages.id, fileId));
-      }
-    }),
+    await db.transaction(async (tx) => {
+      const work = firstRow(await tx.insert(works).values(values).returning({ id: works.id }));
+      await tx.update(workImages).set({ workId: work.id }).where(inArray(workImages.id, imageIds));
+    });
+  }),
 
-  update: protectedProcedure
-    .input(
-      z.object({
-        id: z.number(),
-        title: z.string(),
-        titleEnglish: z.string().optional(),
-        description: z.string().optional(),
-        imageIds: z.array(z.number()).optional(),
-        seriesId: z.number().int().positive().optional(),
-        year: z.number().int().positive().optional(),
-        material: z.string().optional(),
-        dimensions: z.string().optional(),
-      }),
-    )
-    .handler(async ({ input }) => {
-      await db
-        .update(works)
-        .set({
-          title: input.title,
-          titleEnglish: input.titleEnglish,
-          description: input.description,
-          seriesId: input.seriesId,
-          year: input.year,
-          material: input.material,
-          dimensions: input.dimensions,
-        })
-        .where(eq(works.id, input.id));
+  update: protectedProcedure.input(workInput.extend(idInput.shape)).handler(async ({ input }) => {
+    const { id, imageIds, ...values } = input;
 
-      if (input.imageIds) {
-        for (const fileId of input.imageIds) {
-          await db
-            .update(workImages)
-            .set({
-              workId: input.id,
-            })
-            .where(eq(workImages.id, fileId));
-        }
-      }
-    }),
+    await db.transaction(async (tx) => {
+      await tx.update(works).set(values).where(eq(works.id, id));
+      await tx.update(workImages).set({ workId: id }).where(inArray(workImages.id, imageIds));
+    });
+  }),
 
-  delete: protectedProcedure
-    .input(
-      z.object({
-        id: z.number(),
-      }),
-    )
-    .handler(async ({ input }) => {
-      const work = await db.query.works.findFirst({
-        where: eq(works.id, input.id),
-        with: {
-          images: true,
-          series: true,
-        },
-      });
-
-      if (!work) {
-        throw new ORPCError('NOT_FOUND', { message: '作品未找到' });
-      }
-
-      await Promise.all(work.images.map((image) => s3.deleteFile(image.s3FileId)));
-
-      await db.delete(works).where(eq(works.id, input.id));
-    }),
-
-  list: protectedProcedure.handler(async () => {
-    const workRes = await db.query.works.findMany({
-      orderBy: [desc(works.id)],
+  delete: protectedProcedure.input(idInput).handler(async ({ input }) => {
+    const work = await db.query.works.findFirst({
+      where: eq(works.id, input.id),
       with: {
-        images: {
-          columns: {
-            workId: false,
-          },
-        },
+        images: true,
       },
     });
 
-    return workRes.map((work) => ({
-      ...work,
-      images: work.images.map((image) => ({
-        ...image,
-        url: s3.getFileUrl(image.s3FileId),
-      })),
-    }));
+    if (!work) {
+      throw new ORPCError('NOT_FOUND', { message: '作品未找到' });
+    }
+
+    await db.delete(works).where(eq(works.id, input.id));
+    await s3.deleteFiles(work.images.map((image) => image.s3FileId));
+  }),
+
+  list: protectedProcedure.handler(async () => {
+    const workList = await db.query.works.findMany({
+      orderBy: [desc(works.id)],
+      with: {
+        images: true,
+      },
+    });
+
+    return workList.map((work) => ({ ...work, images: withImageUrls(work.images) }));
   }),
 
   listIdAndTitle: protectedProcedure.handler(async () => {
@@ -202,46 +113,25 @@ export const workRouter = {
     });
   }),
 
-  createImage: protectedProcedure
-    .input(
-      z.object({
-        fileName: z.string().optional(),
-      }),
-    )
-    .handler(async ({ input }) => {
-      const s3FileId = nanoid(20);
+  createImage: protectedProcedure.input(createImageInput).handler(async ({ input }) => {
+    const { s3FileId, uploadUrl } = await createImageUpload();
+    const image = firstRow(
+      await db
+        .insert(workImages)
+        .values({ s3FileId, fileName: input.fileName })
+        .returning({ id: workImages.id }),
+    );
 
-      const id = (
-        await db
-          .insert(workImages)
-          .values({
-            s3FileId,
-            fileName: input.fileName || null,
-          })
-          .returning()
-      )[0]?.id;
+    return { id: image.id, url: uploadUrl };
+  }),
 
-      const url = await s3.getUploadPresignedUrl(s3FileId);
-      if (!url) throw new ORPCError('INTERNAL_SERVER_ERROR', { message: '无法获取文件上传URL' });
-      return { id, url };
-    }),
+  deleteImage: protectedProcedure.input(idInput).handler(async ({ input }) => {
+    const [image] = await db.delete(workImages).where(eq(workImages.id, input.id)).returning();
 
-  deleteImage: protectedProcedure
-    .input(
-      z.object({
-        id: z.number(),
-      }),
-    )
-    .handler(async ({ input }) => {
-      const image = await db.query.workImages.findFirst({
-        where: eq(workImages.id, input.id),
-      });
-      if (!image) {
-        throw new ORPCError('NOT_FOUND', { message: '图片未找到' });
-      }
+    if (!image) {
+      throw new ORPCError('NOT_FOUND', { message: '图片未找到' });
+    }
 
-      await s3.deleteFile(image.s3FileId);
-
-      await db.delete(workImages).where(eq(workImages.id, input.id));
-    }),
+    await s3.deleteFiles([image.s3FileId]);
+  }),
 };

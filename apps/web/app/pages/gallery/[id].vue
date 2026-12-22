@@ -1,14 +1,13 @@
 <template>
   <div>
     <UButton
-      :to="`/gallery/series/${work?.seriesId}`"
+      :to="work?.seriesId ? `/gallery/series/${work.seriesId}` : '/gallery'"
       variant="link"
       color="neutral"
       icon="lucide:arrow-left"
       class="mb-4 px-0"
-    >
-      Back to series
-    </UButton>
+      :label="work?.seriesId ? 'Back to series' : 'Back to gallery'"
+    />
 
     <UEmpty
       v-if="error"
@@ -26,43 +25,9 @@
       description="This gallery item does not exist or has been removed."
     />
 
-    <div
-      v-else-if="work"
-      :class="{ 'opacity-0': status === 'pending', 'animate-fade-in': status !== 'pending' }"
-      class="grid gap-4 md:gap-8 md:grid-cols-5"
-    >
-      <div class="md:col-span-3 flex flex-col gap-4 md:gap-8">
-        <UCarousel
-          v-if="work.images.length > 1"
-          v-slot="{ item }"
-          loop
-          arrows
-          :prev="{ variant: 'soft' }"
-          :next="{ variant: 'soft' }"
-          :items="work.images"
-          :ui="{
-            container: '',
-            prev: 'sm:start-4',
-            next: 'sm:end-4',
-          }"
-        >
-          <LoadingImage
-            :src="item.url!"
-            wrapper-class="relative w-full"
-            image-class="w-full object-cover transition-opacity duration-500 ease-in-out"
-          />
-        </UCarousel>
-
-        <LoadingImage
-          v-else-if="work.images[0]?.url"
-          :src="work.images[0].url"
-          wrapper-class="relative w-full"
-          image-class="w-full object-cover transition-opacity duration-500 ease-in-out"
-        />
-
-        <div v-else class="bg-muted flex h-105 items-center justify-center">
-          <Icon name="lucide:image-off" size="40" />
-        </div>
+    <div v-else-if="work" class="animate-fade-in grid gap-4 md:gap-8 md:grid-cols-5">
+      <div class="md:col-span-3">
+        <ImageGallery :images="work.images" />
       </div>
 
       <div class="md:col-span-2">
@@ -104,7 +69,7 @@
       </div>
     </div>
 
-    <div v-if="relatedProducts && relatedProducts.length" class="mt-10 md:mt-20">
+    <div v-if="relatedProducts?.length" class="mt-10 md:mt-20">
       <h2 class="text-xl font-bold mb-4">Related Products</h2>
 
       <div class="flex gap-4 overflow-x-auto p-px">
@@ -169,29 +134,8 @@ if (import.meta.server) {
 const { data: work, status, error } = useQuery(workQuery);
 const { data: relatedProducts } = useQuery(relatedQuery);
 
-function formatPrice(amount: number, currency: string) {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: currency.toUpperCase(),
-  }).format(amount / 100);
-}
-
 useSeoMeta({
   title: () => work.value?.titleEnglish || work.value?.title || 'Gallery Item',
   description: () => (work.value?.description ? toPlainText(work.value.description) : undefined),
 });
 </script>
-
-<style scoped>
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-.animate-fade-in {
-  animation: fade-in 0.5s ease forwards;
-}
-</style>
